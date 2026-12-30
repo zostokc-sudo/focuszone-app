@@ -40,7 +40,7 @@ jobs:
       - name: Projet Xcode
         run: |
           xcodegen generate
-          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" PokerTracker/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" PokerTracker/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 100${{ github.run_number }}" PokerTracker/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 100${{ github.run_number }}" PokerTracker/Info.plist
       - name: Archive et export (app + bandeau écran verrouillé)
         run: |
           set -o pipefail

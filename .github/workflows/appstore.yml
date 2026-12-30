@@ -43,7 +43,7 @@ jobs:
       - name: Projet Xcode
         run: |
           xcodegen generate
-          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" PokerTracker/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" PokerTracker/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 100${{ github.run_number }}" PokerTracker/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 100${{ github.run_number }}" PokerTracker/Info.plist
       - name: Archive et export (app + bandeau écran verrouillé)
         run: |
           set -o pipefail
@@ -65,7 +65,7 @@ jobs:
           xcodegen generate
           mkdir -p out
           xcodebuild archive -project PokerTracker.xcodeproj -scheme PokerTracker -configuration Release \
-            CURRENT_PROJECT_VERSION=$(( ${{ github.run_number }} + 1 )) -destination 'generic/platform=iOS' -archivePath build/pokertracker.xcarchive ENABLE_PREVIEWS=NO 2>&1 | tee build-pokertracker.log
+            CURRENT_PROJECT_VERSION=$(( ${{ github.run_number }} + 100 )) -destination 'generic/platform=iOS' -archivePath build/pokertracker.xcarchive ENABLE_PREVIEWS=NO 2>&1 | tee build-pokertracker.log
           cat > export.plist <<PL
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
