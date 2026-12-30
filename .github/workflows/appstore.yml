@@ -1,0 +1,105 @@
+name: Focus Zone App Store (IPA distribution)
+on:
+  workflow_dispatch:
+    inputs:
+      sans_blocage:
+        description: "Essai de la chaîne sans Family Controls (à NE PAS publier)"
+        type: boolean
+        default: false
+jobs:
+  signed:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode récent
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"; xcodebuild -version
+      - name: Outils
+        run: brew install xcodegen
+      - name: Certificat et profils de signature
+        env:
+          P12_B64: ${{ secrets.DIST_P12_B64 }}
+          P12_PASS: ${{ secrets.DIST_P12_PASS }}
+          PROFILE_STORE: ${{ secrets.PROFILE_STORE }}
+          PROFILE_STORE_LIVE: ${{ secrets.PROFILE_STORE_LIVE }}
+          PROFILE_STORE_REPORT: ${{ secrets.PROFILE_STORE_REPORT }}
+          PROFILE_STORE_MONITOR: ${{ secrets.PROFILE_STORE_MONITOR }}
+        run: |
+          set -e
+          KC="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p tmp "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p tmp "$KC"
+          echo "$P12_B64" | base64 -d > cert.p12
+          security import cert.p12 -P "$P12_PASS" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k tmp "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" login.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          for v in PROFILE_STORE PROFILE_STORE_LIVE PROFILE_STORE_REPORT PROFILE_STORE_MONITOR; do
+            echo "${!v}" | base64 -d > p.mobileprovision
+            UUID=$(security cms -D -i p.mobileprovision | plutil -extract UUID raw -o - -)
+            cp p.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+          done
+          security find-identity -v -p codesigning "$KC"
+      - name: Projet Xcode
+        run: |
+          xcodegen generate
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" PokerTracker/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" PokerTracker/Info.plist
+      - name: Archive et export (app + bandeau écran verrouillé)
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          s = open("project.yml").read()
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Distribution\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker store\n")
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.live\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.live\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Distribution\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker live store\n")
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.report\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.report\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Distribution\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker report store\n")
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.monitor\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.monitor\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Distribution\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker monitor store\n")
+          open("project.yml", "w").write(s)
+          PY
+          if [ "${{ inputs.sans_blocage }}" = "true" ]; then sed -i '' '/com.apple.developer.family-controls/d' project.yml; sed -i '' 's/^      properties:$/&/' project.yml; python3 - <<'PY'
+          import re
+          s = open("project.yml").read()
+          s = re.sub(r"    entitlements:\n      path: PokerTracker/PokerTracker.entitlements\n      properties:\n", "", s)
+          open("project.yml", "w").write(s)
+          PY
+          rm -f PokerTracker/PokerTracker.entitlements; fi
+          xcodegen generate
+          mkdir -p out
+          xcodebuild archive -project PokerTracker.xcodeproj -scheme PokerTracker -configuration Release \
+            CURRENT_PROJECT_VERSION=$(( ${{ github.run_number }} + 1 )) -destination 'generic/platform=iOS' -archivePath build/pokertracker.xcarchive ENABLE_PREVIEWS=NO 2>&1 | tee build-pokertracker.log
+          cat > export.plist <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>92522FA468</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>com.jetaime.pokertracker</key><string>PokerTracker store</string>
+              <key>com.jetaime.pokertracker.live</key><string>PokerTracker live store</string>
+              <key>com.jetaime.pokertracker.report</key><string>PokerTracker report store</string>
+              <key>com.jetaime.pokertracker.monitor</key><string>PokerTracker monitor store</string>
+            </dict>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath build/pokertracker.xcarchive -exportOptionsPlist export.plist -exportPath out/pokertracker
+          cp out/pokertracker/PokerTracker.ipa out/PokerTracker-pokertracker.ipa
+          ls -la out
+      - name: Envoi à App Store Connect (si la clé API est configurée)
+        if: ${{ !inputs.sans_blocage }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ -z "$ASC_KEY_ID" ]; then echo "Pas de clé API : IPA disponible en artefact."; exit 0; fi
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          xcrun altool --upload-app -f out/PokerTracker-pokertracker.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+      - name: Erreurs
+        if: failure()
+        run: grep -hE "error:" build-*.log | sort -u | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FocusZone-appstore-ipa
+          path: out/*.ipa

@@ -1,0 +1,84 @@
+name: Poker Tracker signé (macos-15)
+on:
+  workflow_dispatch:
+jobs:
+  signed:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode récent
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"; xcodebuild -version
+      - name: Outils
+        run: brew install xcodegen
+      - name: Certificat et profils de signature
+        env:
+          P12_B64: ${{ secrets.DEV_P12_B64 }}
+          P12_PASS: ${{ secrets.DEV_P12_PASS }}
+          PROFILE_MONITOR: ${{ secrets.PROFILE_MONITOR }}
+          PROFILE_SHIELDUI: ${{ secrets.PROFILE_SHIELDUI }}
+          PROFILE_POKER: ${{ secrets.PROFILE_POKER }}
+          PROFILE_POKER_LIVE: ${{ secrets.PROFILE_POKER_LIVE }}
+          PROFILE_POKER_REPORT: ${{ secrets.PROFILE_POKER_REPORT }}
+          PROFILE_POKER_MONITOR: ${{ secrets.PROFILE_POKER_MONITOR }}
+        run: |
+          set -e
+          KC="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p tmp "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p tmp "$KC"
+          echo "$P12_B64" | base64 -d > cert.p12
+          security import cert.p12 -P "$P12_PASS" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k tmp "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" login.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          for v in PROFILE_POKER PROFILE_POKER_LIVE PROFILE_POKER_REPORT PROFILE_POKER_MONITOR; do
+            echo "${!v}" | base64 -d > p.mobileprovision
+            UUID=$(security cms -D -i p.mobileprovision | plutil -extract UUID raw -o - -)
+            cp p.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+          done
+          security find-identity -v -p codesigning "$KC"
+      - name: Projet Xcode
+        run: |
+          xcodegen generate
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" PokerTracker/Info.plist 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" PokerTracker/Info.plist
+      - name: Archive et export (app + bandeau écran verrouillé)
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          s = open("project.yml").read()
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Development\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker dev FC\n")
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.live\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.live\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Development\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker live dev\n")
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.report\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.report\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Development\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker report dev\n")
+          s = s.replace("        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.monitor\n", "        PRODUCT_BUNDLE_IDENTIFIER: com.jetaime.pokertracker.monitor\n        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: Apple Development\n        PROVISIONING_PROFILE_SPECIFIER: PokerTracker monitor dev\n")
+          open("project.yml", "w").write(s)
+          PY
+          xcodegen generate
+          mkdir -p out
+          xcodebuild archive -project PokerTracker.xcodeproj -scheme PokerTracker -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/pokertracker.xcarchive ENABLE_PREVIEWS=NO 2>&1 | tee build-pokertracker.log
+          cat > export.plist <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>debugging</string>
+            <key>teamID</key><string>92522FA468</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Development</string>
+            <key>provisioningProfiles</key><dict>
+              <key>com.jetaime.pokertracker</key><string>PokerTracker dev FC</string>
+              <key>com.jetaime.pokertracker.live</key><string>PokerTracker live dev</string>
+              <key>com.jetaime.pokertracker.report</key><string>PokerTracker report dev</string>
+              <key>com.jetaime.pokertracker.monitor</key><string>PokerTracker monitor dev</string>
+            </dict>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath build/pokertracker.xcarchive -exportOptionsPlist export.plist -exportPath out/pokertracker
+          cp out/pokertracker/PokerTracker.ipa out/PokerTracker-pokertracker.ipa
+          ls -la out
+      - name: Erreurs
+        if: failure()
+        run: grep -hE "error:" build-*.log | sort -u | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokerTracker-dev-ipa
+          path: out/*.ipa
