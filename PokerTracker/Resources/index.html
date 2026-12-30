@@ -117,7 +117,7 @@
   .hLink{margin-top:14px;background:none;border:0;color:var(--mute);font:inherit;font-size:14.5px;padding:12px;cursor:pointer}
   .sheet{position:fixed;inset:0;z-index:110;background:rgba(0,0,0,.65);display:flex;align-items:flex-end}
   .sheet>div{width:100%;max-width:480px;margin:0 auto;background:var(--sheetbg);border-radius:28px 28px 0 0;padding:26px 18px calc(18px + env(safe-area-inset-bottom));text-align:center}
-  .sheet>div{max-height:92vh;overflow:auto}
+  .sheet>div{max-height:92vh;overflow:auto;position:relative}
   .durBox{margin:6px 0 4px;padding:14px 12px 6px;border-radius:18px;background:rgba(var(--ov),.04)}
   .durBox small{display:block;color:var(--mute);font-size:13px}
   .durBox b{display:block;font-size:34px;font-weight:300;margin:6px 0 0}
@@ -207,6 +207,13 @@
   .funRow div{display:flex;flex-direction:column;gap:3px}
   .funRow b{font-size:19px;font-weight:600}
   .funRow small{font-size:11px;color:var(--mute)}
+  .pauseNum{font-size:64px;font-weight:200;margin:6px 0 14px;font-variant-numeric:tabular-nums}
+  .bravo{position:relative;overflow:hidden;padding:10px 0 4px}
+  .bravoEmoji{font-size:64px;animation:pop .6s ease both}
+  @keyframes pop{0%{transform:scale(.4)}70%{transform:scale(1.2)}100%{transform:scale(1)}}
+  .conf{position:absolute;top:-10px;width:8px;height:14px;border-radius:2px;animation:fall 1.8s ease-in forwards}
+  @keyframes fall{to{transform:translateY(260px) rotate(540deg);opacity:0}}
+  .streakChip{align-self:flex-start;margin:-6px 0 4px 4px;padding:6px 14px;border-radius:99px;font-size:13px;font-weight:600;background:rgba(240,140,36,.14);color:#f08c24;border:1px solid rgba(240,140,36,.35)}
 </style>
 </head>
 <body>
@@ -506,6 +513,13 @@ const D = {
   pw_loading:["Subscriptions are loading… check your connection and try again.","Chargement des abonnements… vérifie ta connexion puis réessaie.","正在加载订阅……请检查网络后重试。","Загрузка подписок… проверь соединение и повтори.","Cargando suscripciones… revisa tu conexión y reinténtalo.","Carregando assinaturas… verifique a conexão e tente de novo."],
   pw_retry:["Try again","Réessayer","重试","Повторить","Reintentar","Tentar de novo"],
   pw_f3:["30-day and 12-month progress charts","Graphiques sur 30 jours et 12 mois","30 天和 12 个月的进步图表","Графики за 30 дней и 12 месяцев","Gráficos de 30 días y 12 meses","Gráficos de 30 dias e 12 meses"],
+  pauseTitle:["Take a breath","Respire un instant","深呼吸一下","Сделай паузу","Respira un momento","Respire um instante"],
+  pauseText:["Do you really want to unblock your apps?","Tu veux vraiment débloquer tes applications ?","你真的要解除屏蔽吗？","Точно хочешь разблокировать приложения?","¿De verdad quieres desbloquear tus apps?","Quer mesmo desbloquear seus apps?"],
+  pauseStay:["Stay focused","Rester concentré","保持专注","Остаться в фокусе","Seguir concentrado","Continuar focado"],
+  pauseGo:["Unblock","Débloquer","解除屏蔽","Разблокировать","Desbloquear","Desbloquear"],
+  bravoTitle:["Well done!","Bravo !","太棒了！","Отлично!","¡Bien hecho!","Muito bem!"],
+  bravoText:["You stayed away from your apps for {d}.","Tu as tenu {d} sans tes applications.","你已远离应用 {d}。","Ты продержался {d} без приложений.","Aguantaste {d} sin tus apps.","Você ficou {d} sem seus apps."],
+  streakTxt:["{n}-day streak","{n} jours d'affilée","连续 {n} 天","{n} дн. подряд","{n} días seguidos","{n} dias seguidos"],
   homeHello:["Take your time back.","Reprends ton temps.","拿回你的时间。","Верни себе время.","Recupera tu tiempo.","Recupere seu tempo."],
   homeBlock:["Block","Bloquer","屏蔽应用","Блокировать","Bloquear","Bloquear"],
   homeBlockSub:["Shut off distracting apps","Couper les apps qui distraient","关掉让你分心的应用","Отключить отвлекающее","Apagar las apps que distraen","Desligar os apps que distraem"],
@@ -716,7 +730,7 @@ let goalDraft = "";
 const lessonsOf = () => (state.lessons || []).slice(-3).reverse();
 const autoBlock = () => !ON_MAC && localStorage.getItem("focus-autoblock") !== "off";
 // localStorage.getItem("focus-autoblock") !== "off";
-window.onNativeBlock = st => { blockSt = Object.assign({ supported:true }, st);
+window.onNativeBlock = st => { blockSt = Object.assign({ supported:true }, st); setTimeout(maybeCelebrate, 400);
   if (st.why === "conflict"){ const next = wantThen, ask = lastAsk; wantThen = null; renderS(); oneAppGuide(() => { wantThen = next; if (ask) nativePost(ask); }); return; }
   if (st.authLost && !window.__authWarned){ window.__authWarned = true; alert(t("authLost")); }
   if (st.error === "repair"){ const w = String(st.why || ""); alert(w.indexOf("ok") === 0 ? t("repairOk", { n: w.split(":")[1] }) : w === "idle" ? t("repairIdle") : w === "noauth" ? t("repairNoauth") : t("repairEmpty")); }
@@ -790,7 +804,8 @@ function homeHTML(){
   const block = isBlocked()
     ? `<div class="hCard on"><div class="hRow">${icon("lock")}<span class="hTxt"><b>${t("homeBlocked")}</b><small id="blkNow" class="hTime">${blockClock()}</small>${!canUnblock() && end ? `<small>${t("untilTxt", { t: hhmm(end) })}</small>` : ""}${blockSt.protected ? `<small>${t("protCount", { n: blockSt.protected })}</small>` : ""}</span></div>${canUnblock() ? `<button class="hSoft" id="bUnblock">${t("blkUnblock")}</button>` : ""}</div>`
     : `<div class="hCard">${head("bBig", "lock", t("homeBlock"), t("homeBlockSub"))}${blockSt.hasSelection ? `<button class="hSoft" id="bBlkPick">${t("changeApps")}</button>` : ""}</div>`;
-  return `<div class="home"><h2>${t("homeHello")}</h2>${block}
+  const sk = winStats(wins()).streak;
+  return `<div class="home"><h2>${t("homeHello")}</h2>${sk >= 2 ? `<div class="streakChip">🔥 ${t("streakTxt", { n: sk })}</div>` : ""}${block}
     <div class="hCard">${head("bFocus", "glass", t("homeFocus"), t("homeFocusSub"))}</div>
     <div class="hCard">${head("bPlan", "moon", t("planTitle"), night.on ? t("planOn", { a: night.start, b: night.end }) : t("planOff"))}</div>
     <div class="hDay">
@@ -915,6 +930,22 @@ function askHelp(){
   $("hRepair").onclick = () => { m.remove(); nativePost({ type: "repair" }); };
   $("hMail").onclick = () => { m.remove(); nativePost({ type: "support", lang: L() }); };
 }
+function askPause(){
+  const m = sheet(`<h3>${t("pauseTitle")}</h3><p style="margin-top:0;font-size:15px">${t("pauseText")}</p><div class="pauseNum" id="pNum">10</div><button class="shBtn main" id="pStay">${t("pauseStay")}</button><button class="shBtn" id="pGo" disabled style="opacity:.4">${t("pauseGo")}</button>`);
+  let n = 10; const iv = setInterval(() => { if (!$("pNum")){ clearInterval(iv); return; } n--; $("pNum").textContent = Math.max(0, n); if (n <= 0){ clearInterval(iv); const g = $("pGo"); g.disabled = false; g.style.opacity = 1; } }, 1000);
+  $("pStay").onclick = () => { clearInterval(iv); m.remove(); };
+  $("pGo").onclick = () => { if (n > 0) return; clearInterval(iv); m.remove(); nativePost({ type: "blockStop" }); };
+}
+function celebrate(ms){
+  const m = sheet(`<div class="bravo"><div class="bravoEmoji">🎉</div><h3>${t("bravoTitle")}</h3><p>${t("bravoText", { d: hm(ms) })}</p></div>`);
+  for (let i = 0; i < 18; i++){ const c = document.createElement("i"); c.className = "conf"; c.style.cssText = `left:${Math.random()*100}%;background:${["#2fb871","#f08c24","#e0283a","#4d8dff","#f5d142"][i%5]};animation-delay:${(Math.random()*.6).toFixed(2)}s`; m.firstChild.appendChild(c); }
+}
+function maybeCelebrate(){
+  const log = blockSt.log || []; if (!log.length || isBlocked()) return; const last = log[log.length - 1], dur = last[1] - last[0];
+  let seen = 0; try { seen = +localStorage.getItem("focus-celebrated") || 0; } catch(e){}
+  if (last[1] > seen && dur >= 300000 && Date.now() - last[1] < 12 * 3600000 && !active()){ try { localStorage.setItem("focus-celebrated", String(last[1])); } catch(e){} celebrate(dur); }
+  else if (last[1] > seen && !(Date.now() - last[1] < 12 * 3600000)) { try { localStorage.setItem("focus-celebrated", String(last[1])); } catch(e){} }
+}
 function askDuration(){
   const m = sheet(`<h3>${t("durTitle")}</h3><div class="shGrid">${[[30,"30 min"],[60,"1 h"],[120,"2 h"]].map(([v,l]) => `<button class="shBtn" data-min="${v}">${l}</button>`).join("")}</div><p>${t("durLock")}</p><div class="durBox"><small>${t("durCustom")}</small><b id="durVal">${durTxt(durPick)}</b><input id="durRange" type="range" min="15" max="480" step="5" value="${durPick}"><button class="shBtn main" id="durGo">${t("durGo", { d: durTxt(durPick) })}</button></div><button class="shBtn" data-min="0">${t("durFree")}</button>`);
   const range = $("durRange"), go = (min) => { m.remove(); nativePost({ type: "blockConfirm", minutes: min, lang: L() }); };
@@ -932,7 +963,7 @@ function askPlan(){
 }
 function bindHome(){
   const big = $("bBig"); if (big) big.onclick = () => withApps(askDuration);
-  const u = $("bUnblock"); if (u) u.onclick = () => nativePost({ type: "blockStop" });
+  const u = $("bUnblock"); if (u) u.onclick = askPause;
   const p = $("bBlkPick"); if (p) p.onclick = () => nativePost({ type: "blockPick" });
   if ($("bPlan")) $("bPlan").onclick = askPlan;
   $("bFocus").onclick = () => setMode("session");
